@@ -1,0 +1,30 @@
+name: Elvia - API-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-elvia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Test Elvia API
+        env:
+          ELVIA_API_KEY: ${{ secrets.ELVIA_API_KEY }}
+        run: |
+          curl --fail --silent --show-error \
+            --max-time 30 \
+            -H "X-API-Key: $ELVIA_API_KEY" \
+            -H "Accept: application/json" \
+            "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tarifftype" \
+            -o /tmp/elvia.json
+
+          jq -e '.tariffTypes | type == "array" and length > 0' \
+            /tmp/elvia.json > /dev/null
+
+          echo "Elvia API OK"
+          echo "Tariffdata mottatt og validert."
