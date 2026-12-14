@@ -42,4 +42,6 @@ jobs:
               (.end | type == "string") and
               (.price | type == "number")
             )
-          ' nettleie.json
+          jq '{first: .[0].start, last: .[-1].end}' nettleie.json
+
+
