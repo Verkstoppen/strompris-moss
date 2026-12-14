@@ -36,3 +36,10 @@ jobs:
           ' elvia.json > nettleie.json
 
           jq 'length' nettleie.json
+          jq -e '
+            all(.[];
+              (.start | type == "string") and
+              (.end | type == "string") and
+              (.price | type == "number")
+            )
+          ' nettleie.json
