@@ -9,40 +9,94 @@ permissions:
 jobs:
   test-elvia:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Hent nettleie fra Elvia
         env:
           ELVIA_API_KEY: ${{ secrets.ELVIA_API_KEY }}
         run: |
-          curl --fail --silent --show-error \
-            -H "Ocp-Apim-Subscription-Key: $ELVIA_API_KEY" \
-            "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=tomorrow" \
-            -o elvia.json
+          for range in today tomorrow; do
+            curl --fail --silent --show-error \
+              --retry 3 --max-time 30 \
+              -H "Ocp-Apim-Subscription-Key: $ELVIA_API_KEY" \
+              "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=$range" \
+              -o "$range.json"
+          done
 
-      - name: Behandle nettleiedata
+      - name: Behandle og validere nettleiedata
         run: |
-          jq -e '
-            .gridTariff.tariffPrice.hours |
-            if length > 0 then
-              map({
-                start: .startTime,
-                end: .expiredAt,
-                price: .energyPrice.total
-              })
-            else
-              error("Ingen tariffdata mottatt")
-            end
-          ' elvia.json > nettleie.json
+          python3 <<'PY'
+          import json
+          import math
+          from datetime import datetime, timedelta, timezone
+          from zoneinfo import ZoneInfo
 
-          jq 'length' nettleie.json
-          jq -e '
-            all(.[];
-              (.start | type == "string") and
-              (.end | type == "string") and
-              (.price | type == "number")
-            )
-            ' nettleie.json
-          jq '{first: .[0].start, last: .[-1].end}' nettleie.json
+          oslo = ZoneInfo("Europe/Oslo")
+          today = datetime.now(oslo).date()
+          result = []
 
+          for offset, name in enumerate(["today", "tomorrow"]):
+              day = today + timedelta(days=offset)
 
+              start = datetime.combine(
+                  day, datetime.min.time(), oslo
+              ).astimezone(timezone.utc)
+
+              end = datetime.combine(
+                  day + timedelta(days=1),
+                  datetime.min.time(), oslo
+              ).astimezone(timezone.utc)
+
+              expected = int((end - start).total_seconds() / 3600)
+
+              with open(f"{name}.json") as f:
+                  data = json.load(f)
+
+              hours = data["gridTariff"]["tariffPrice"]["hours"]
+
+              if len(hours) != expected:
+                  raise ValueError(f"{name}: Feil antall timer")
+
+              cursor = start
+
+              for hour in hours:
+                  a = datetime.fromisoformat(hour["startTime"])
+                  b = datetime.fromisoformat(hour["expiredAt"])
+                  price = hour["energyPrice"]["total"]
+
+                  if a.tzinfo is None or b.tzinfo is None:
+                      raise ValueError("Mangler tidssone")
+
+                  a = a.astimezone(timezone.utc)
+                  b = b.astimezone(timezone.utc)
+
+                  if a != cursor or b - a != timedelta(hours=1):
+                      raise ValueError("Ugyldig tidsintervall")
+
+                  if type(price) not in (int, float) or not math.isfinite(price):
+                      raise ValueError("Ugyldig pris")
+
+                  result.append({
+                      "start": hour["startTime"],
+                      "end": hour["expiredAt"],
+                      "price": price
+                  })
+
+                  cursor = b
+
+              if cursor != end:
+                  raise ValueError("Ufullstendig døgn")
+
+              print(f"{day}: {len(hours)} timer - OK")
+
+          with open("nettleie.json", "w") as f:
+              json.dump({
+                  "updated": datetime.now(timezone.utc).isoformat(),
+                  "hours": result
+              }, f, indent=2)
+
+          print(f"Totalt: {len(result)} timeperioder")
+          print("Validering OK")
+          print("nettleie.json opprettet")
+          PY
