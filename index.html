@@ -4,130 +4,395 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Verkstoppen – Strømpriser</title>
+
+<title>Verkstoppen – Strømpris v1.1</title>
 
 <style>
-body {
-    margin: 0;
-    background: #18394d;
-    color: white;
-    font-family: Arial, sans-serif;
-    overflow: hidden;
-}
+    * {
+        box-sizing: border-box;
+    }
 
-.ticker {
-    overflow: hidden;
-    white-space: nowrap;
-    padding: 15px 0;
-    font-size: 32px;
-    font-weight: bold;
-}
+    body {
+        margin: 0;
+        padding: 0;
+        background: #e5e5e5;
+        color: #000000;
+        font-family: Arial, sans-serif;
+        font-weight: normal;
+        overflow: hidden;
+    }
 
-#strompris {
-    display: inline-block;
-    padding-left: 100%;
-    animation: rull 35s linear infinite;
-}
+    .container {
+        width: 100%;
+        padding: 12px 20px;
+        text-align: center;
+    }
 
-@keyframes rull {
-    from { transform: translateX(0); }
-    to { transform: translateX(-100%); }
-}
+    .overskrift {
+        font-size: 26px;
+        font-weight: normal;
+        margin-bottom: 14px;
+    }
 
-.kilde {
-    text-align: center;
-    font-size: 14px;
-    color: #dddddd;
-    padding-bottom: 5px;
-}
+    .priser {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 15px;
+        margin-bottom: 14px;
+    }
+
+    .etikett {
+        font-size: 22px;
+        margin-bottom: 5px;
+    }
+
+    .pris {
+        font-size: 48px;
+        font-weight: normal;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .enhet {
+        font-size: 16px;
+        margin-top: 3px;
+    }
+
+    .statistikk {
+        border-top: 1px solid #b5b5b5;
+        padding-top: 12px;
+        font-size: 20px;
+        line-height: 1.5;
+    }
+
+    .merknad {
+        font-size: 15px;
+        margin-top: 8px;
+        line-height: 1.4;
+    }
+
+    .kilde {
+        font-size: 13px;
+        margin-top: 6px;
+    }
+
+    .status {
+        font-size: 12px;
+        margin-top: 4px;
+    }
 </style>
 </head>
 
 <body>
 
-<div class="ticker">
-    <span id="strompris">Henter strømpriser ...</span>
-</div>
+<div class="container">
 
-<div class="kilde">
-    Spotpris inkl. mva. – ekskl. nettleie og påslag.
-    Kilde: hvakosterstrommen.no
+    <div class="overskrift">
+        ⚡ STRØMPRIS – MOSS
+    </div>
+
+    <div class="priser">
+
+        <div>
+            <div class="etikett">Spotpris nå</div>
+            <div class="pris" id="spotpris">–</div>
+            <div class="enhet">pr. kWh</div>
+        </div>
+
+        <div>
+            <div class="etikett">Nettleie nå</div>
+            <div class="pris" id="nettleie">–</div>
+            <div class="enhet">pr. kWh</div>
+        </div>
+
+        <div>
+            <div class="etikett">Samlet pris nå</div>
+            <div class="pris" id="totalpris">–</div>
+            <div class="enhet">pr. kWh</div>
+        </div>
+
+    </div>
+
+    <div class="statistikk" id="statistikk">
+        Henter dagens strømpriser ...
+    </div>
+
+    <div class="merknad">
+        Inkl. mva. og offentlige avgifter.
+        Uten Norgespris, strømstøtte,
+        kapasitetsledd og leverandørpåslag.
+    </div>
+
+    <div class="kilde">
+        Kilder: Hva koster strømmen og Elvia
+    </div>
+
+    <div class="status" id="status"></div>
+
 </div>
 
 <script>
-const pris = verdi =>
-    (verdi * 1.25).toFixed(2).replace(".", ",") + " kr/kWh";
 
-const klokke = verdi =>
-    new Date(verdi).toLocaleTimeString("nb-NO", {
-        timeZone: "Europe/Oslo",
+// ==========================================
+// VERKSTOPPEN – STRØMPRIS V1.1
+// ==========================================
+
+const PRISOMRAADE = "NO1";
+const MVA = 1.25;
+const TIDSSONE = "Europe/Oslo";
+
+// Elvia – satser fra 01.07.2026
+// Inkludert mva. og offentlige avgifter
+
+const NETTLEIE_DAG = 0.464;
+const NETTLEIE_NATT = 0.314;
+
+// Formatering av priser
+
+function kroner(verdi) {
+    return verdi.toLocaleString("nb-NO", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }) + " kr";
+}
+
+// Norsk dato
+
+function norskDato(dato) {
+    return new Intl.DateTimeFormat("sv-SE", {
+        timeZone: TIDSSONE,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(dato);
+}
+
+// Norsk klokkeslett
+
+function klokke(dato) {
+    return new Date(dato).toLocaleTimeString("nb-NO", {
+        timeZone: TIDSSONE,
         hour: "2-digit",
         minute: "2-digit"
     });
+}
+
+// Beregning av første påskedag
+
+function paaske(aar) {
+    const a = aar % 19;
+    const b = Math.floor(aar / 100);
+    const c = aar % 100;
+    const d = Math.floor(b / 4);
+    const e = b % 4;
+    const f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4);
+    const k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const n = h + l - 7 * m + 114;
+
+    return new Date(Date.UTC(
+        aar,
+        Math.floor(n / 31) - 1,
+        n % 31 + 1
+    ));
+}
+
+// Norske helligdager
+
+function helligdag(dato) {
+    const datoTekst = norskDato(dato);
+    const aar = Number(datoTekst.substring(0, 4));
+    const maanedDag = datoTekst.substring(5);
+
+    const faste = [
+        "01-01",
+        "05-01",
+        "05-17",
+        "12-25",
+        "12-26"
+    ];
+
+    if (faste.includes(maanedDag)) {
+        return true;
+    }
+
+    const paaskedag = paaske(aar);
+
+    const bevegelige = [
+        -3,  // Skjærtorsdag
+        -2,  // Langfredag
+         0,  // Første påskedag
+         1,  // Andre påskedag
+        39,  // Kristi himmelfartsdag
+        49,  // Første pinsedag
+        50   // Andre pinsedag
+    ];
+
+    return bevegelige.some(forskyvning => {
+        const dag = new Date(
+            paaskedag.getTime() +
+            forskyvning * 86400000
+        );
+
+        return dag.toISOString().substring(0, 10)
+            === datoTekst;
+    });
+}
+
+// Beregning av gjeldende nettleie
+
+function hentNettleie(dato) {
+
+    const ukedag = new Intl.DateTimeFormat("en-GB", {
+        timeZone: TIDSSONE,
+        weekday: "short"
+    }).format(dato);
+
+    const time = Number(
+        new Intl.DateTimeFormat("en-GB", {
+            timeZone: TIDSSONE,
+            hour: "2-digit",
+            hourCycle: "h23"
+        }).format(dato)
+    );
+
+    const helg =
+        ukedag === "Sat" || ukedag === "Sun";
+
+    if (
+        helg ||
+        helligdag(dato) ||
+        time < 6 ||
+        time >= 22
+    ) {
+        return NETTLEIE_NATT;
+    }
+
+    return NETTLEIE_DAG;
+}
+
+// Visning av prisperiode
+
+function periode(p) {
+    return klokke(p.time_start) +
+        "–" + klokke(p.time_end);
+}
+
+// Hent og oppdater strømpriser
 
 async function oppdater() {
-    const felt = document.getElementById("strompris");
+
+    const naa = new Date();
+    const nettleie = hentNettleie(naa);
+
+    document.getElementById("nettleie").textContent =
+        kroner(nettleie);
 
     try {
-        const dato = new Intl.DateTimeFormat("sv-SE", {
-            timeZone: "Europe/Oslo",
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit"
-        }).format(new Date());
 
+        const dato = norskDato(naa);
         const [aar, maaned, dag] = dato.split("-");
 
         const url =
-            `https://www.hvakosterstrommen.no/api/v1/prices/${aar}/${maaned}-${dag}_NO1.json`;
+            "https://www.hvakosterstrommen.no/api/v1/prices/" +
+            aar + "/" + maaned + "-" + dag +
+            "_" + PRISOMRAADE + ".json";
 
-        const svar = await fetch(url);
-        if (!svar.ok) throw new Error("API-feil");
+        const svar = await fetch(url, {
+            cache: "no-cache"
+        });
+
+        if (!svar.ok) {
+            throw new Error("API-feil");
+        }
 
         const data = await svar.json();
-        const naa = Date.now();
+
+        if (!Array.isArray(data) || data.length === 0) {
+            throw new Error("Ingen prisdata");
+        }
+
+        const tidspunkt = Date.now();
 
         const aktuell = data.find(p =>
-            naa >= Date.parse(p.time_start) &&
-            naa < Date.parse(p.time_end)
+            tidspunkt >= Date.parse(p.time_start) &&
+            tidspunkt < Date.parse(p.time_end)
         );
 
-        if (!aktuell) throw new Error("Pris mangler");
+        if (!aktuell) {
+            throw new Error("Gjeldende pris mangler");
+        }
 
-        const snitt = data.reduce(
-            (sum, p) => sum + p.NOK_per_kWh, 0
-        ) / data.length;
+        const spotpris =
+            aktuell.NOK_per_kWh * MVA;
+
+        const totalpris =
+            spotpris + nettleie;
+
+        // Tidsvektet gjennomsnitt
+
+        let sum = 0;
+        let varighet = 0;
+
+        data.forEach(p => {
+            const tid =
+                Date.parse(p.time_end) -
+                Date.parse(p.time_start);
+
+            sum += p.NOK_per_kWh * tid;
+            varighet += tid;
+        });
+
+        const snitt = (sum / varighet) * MVA;
 
         const billigst = data.reduce((a, b) =>
-            a.NOK_per_kWh < b.NOK_per_kWh ? a : b
+            a.NOK_per_kWh <= b.NOK_per_kWh ? a : b
         );
 
         const dyrest = data.reduce((a, b) =>
-            a.NOK_per_kWh > b.NOK_per_kWh ? a : b
+            a.NOK_per_kWh >= b.NOK_per_kWh ? a : b
         );
 
-        felt.textContent =
-            "⚡ STRØMPRIS MOSS (NO1)     •     " +
-            "Nå: " + pris(aktuell.NOK_per_kWh) +
-            "     •     Dagens snitt: " + pris(snitt) +
-            "     •     Billigst kl. " +
-            klokke(billigst.time_start) + ": " +
-            pris(billigst.NOK_per_kWh) +
-            "     •     Dyrest kl. " +
-            klokke(dyrest.time_start) + ": " +
-            pris(dyrest.NOK_per_kWh);
+        document.getElementById("spotpris").textContent =
+            kroner(spotpris);
+
+        document.getElementById("totalpris").textContent =
+            kroner(totalpris);
+
+        document.getElementById("statistikk").textContent =
+            "Dagens snitt: " + kroner(snitt) +
+            "  •  Billigst kl. " + periode(billigst) +
+            ": " + kroner(billigst.NOK_per_kWh * MVA) +
+            "  •  Dyrest kl. " + periode(dyrest) +
+            ": " + kroner(dyrest.NOK_per_kWh * MVA);
+
+        document.getElementById("status").textContent =
+            "Sist oppdatert kl. " + klokke(new Date());
 
     } catch (feil) {
-        felt.textContent =
-            "⚡ Strømpriser midlertidig utilgjengelige.";
+
+        document.getElementById("spotpris").textContent = "–";
+        document.getElementById("totalpris").textContent = "–";
+
+        document.getElementById("statistikk").textContent =
+            "Strømpriser midlertidig utilgjengelige.";
+
+        document.getElementById("status").textContent =
+            "Forsøker automatisk på nytt.";
+
         console.error(feil);
     }
 }
 
+// Oppdater ved oppstart og hvert minutt
+
 oppdater();
 setInterval(oppdater, 60000);
+
 </script>
 
 </body>
 </html>
-
