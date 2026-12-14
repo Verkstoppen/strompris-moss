@@ -3,16 +3,36 @@ name: Elvia - API-test
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test-elvia:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Test Elvia API
+      - name: Hent nettleie fra Elvia
         env:
           ELVIA_API_KEY: ${{ secrets.ELVIA_API_KEY }}
         run: |
           curl --fail --silent --show-error \
             -H "Ocp-Apim-Subscription-Key: $ELVIA_API_KEY" \
-            -H "Cache-Control: no-cache" \
-            "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=today"
+            "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=today" \
+            -o elvia.json
+
+      - name: Behandle nettleiedata
+        run: |
+          jq -e '
+            .gridTariff.tariffPrice.hours |
+            if length > 0 then
+              map({
+                start: .startTime,
+                end: .expiredAt,
+                price: .energyPrice.total
+              })
+            else
+              error("Ingen tariffdata mottatt")
+            end
+          ' elvia.json > nettleie.json
+
+          jq 'length' nettleie.json
