@@ -1,1 +1,133 @@
 
+<!DOCTYPE html>
+<html lang="nb">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verkstoppen – Strømpriser</title>
+
+<style>
+body {
+    margin: 0;
+    background: #18394d;
+    color: white;
+    font-family: Arial, sans-serif;
+    overflow: hidden;
+}
+
+.ticker {
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 15px 0;
+    font-size: 32px;
+    font-weight: bold;
+}
+
+#strompris {
+    display: inline-block;
+    padding-left: 100%;
+    animation: rull 35s linear infinite;
+}
+
+@keyframes rull {
+    from { transform: translateX(0); }
+    to { transform: translateX(-100%); }
+}
+
+.kilde {
+    text-align: center;
+    font-size: 14px;
+    color: #dddddd;
+    padding-bottom: 5px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="ticker">
+    <span id="strompris">Henter strømpriser ...</span>
+</div>
+
+<div class="kilde">
+    Spotpris inkl. mva. – ekskl. nettleie og påslag.
+    Kilde: hvakosterstrommen.no
+</div>
+
+<script>
+const pris = verdi =>
+    (verdi * 1.25).toFixed(2).replace(".", ",") + " kr/kWh";
+
+const klokke = verdi =>
+    new Date(verdi).toLocaleTimeString("nb-NO", {
+        timeZone: "Europe/Oslo",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+
+async function oppdater() {
+    const felt = document.getElementById("strompris");
+
+    try {
+        const dato = new Intl.DateTimeFormat("sv-SE", {
+            timeZone: "Europe/Oslo",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+        }).format(new Date());
+
+        const [aar, maaned, dag] = dato.split("-");
+
+        const url =
+            `https://www.hvakosterstrommen.no/api/v1/prices/${aar}/${maaned}-${dag}_NO1.json`;
+
+        const svar = await fetch(url);
+        if (!svar.ok) throw new Error("API-feil");
+
+        const data = await svar.json();
+        const naa = Date.now();
+
+        const aktuell = data.find(p =>
+            naa >= Date.parse(p.time_start) &&
+            naa < Date.parse(p.time_end)
+        );
+
+        if (!aktuell) throw new Error("Pris mangler");
+
+        const snitt = data.reduce(
+            (sum, p) => sum + p.NOK_per_kWh, 0
+        ) / data.length;
+
+        const billigst = data.reduce((a, b) =>
+            a.NOK_per_kWh < b.NOK_per_kWh ? a : b
+        );
+
+        const dyrest = data.reduce((a, b) =>
+            a.NOK_per_kWh > b.NOK_per_kWh ? a : b
+        );
+
+        felt.textContent =
+            "⚡ STRØMPRIS MOSS (NO1)     •     " +
+            "Nå: " + pris(aktuell.NOK_per_kWh) +
+            "     •     Dagens snitt: " + pris(snitt) +
+            "     •     Billigst kl. " +
+            klokke(billigst.time_start) + ": " +
+            pris(billigst.NOK_per_kWh) +
+            "     •     Dyrest kl. " +
+            klokke(dyrest.time_start) + ": " +
+            pris(dyrest.NOK_per_kWh);
+
+    } catch (feil) {
+        felt.textContent =
+            "⚡ Strømpriser midlertidig utilgjengelige.";
+        console.error(feil);
+    }
+}
+
+oppdater();
+setInterval(oppdater, 60000);
+</script>
+
+</body>
+</html>
+
