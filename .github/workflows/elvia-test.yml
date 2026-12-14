@@ -17,7 +17,7 @@ jobs:
         run: |
           curl --fail --silent --show-error \
             -H "Ocp-Apim-Subscription-Key: $ELVIA_API_KEY" \
-            "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=today" \
+            "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=tomorrow" \
             -o elvia.json
 
       - name: Behandle nettleiedata
