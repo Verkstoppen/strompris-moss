@@ -99,4 +99,10 @@ jobs:
           print(f"Totalt: {len(result)} timeperioder")
           print("Validering OK")
           print("nettleie.json opprettet")
+
+          print("\nPriser mottatt fra Elvia:")
+          for hour in result:
+              local = datetime.fromisoformat(hour["start"]).astimezone(oslo)
+              print(f"{local:%d.%m.%Y %H:%M} - {hour['price']:.6f}")
+
           PY
