@@ -130,11 +130,12 @@
 
 </div>
 
+
 <script>
 
 // ==========================================
-// VERKSTOPPEN – STRØMPRIS V1.2
-// Automatisk nettleie fra Elvia
+// VERKSTOPPEN – STRØMPRIS V1.3
+// Automatisk nettleie – Otrum-kompatibilitet
 // ==========================================
 
 const PRISOMRAADE = "NO1";
@@ -142,9 +143,6 @@ const MVA = 1.25;
 const TIDSSONE = "Europe/Oslo";
 
 let nettleiedata = [];
-let oppdaterer = false;
-
-// Formatering av priser
 
 function kroner(verdi) {
     return verdi.toLocaleString("nb-NO", {
@@ -152,8 +150,6 @@ function kroner(verdi) {
         maximumFractionDigits: 2
     }) + " kr";
 }
-
-// Norsk dato
 
 function norskDato(dato) {
     return new Intl.DateTimeFormat("sv-SE", {
@@ -164,8 +160,6 @@ function norskDato(dato) {
     }).format(dato);
 }
 
-// Norsk klokkeslett
-
 function klokke(dato) {
     return new Date(dato).toLocaleTimeString("nb-NO", {
         timeZone: TIDSSONE,
@@ -174,34 +168,9 @@ function klokke(dato) {
     });
 }
 
-// Henting av JSON med tidsavbrudd
-
-async function hentJSON(url) {
-
-    const controller = new AbortController();
-
-    const timeout = setTimeout(() => {
-        controller.abort();
-    }, 15000);
-
-    try {
-
-        const svar = await fetch(url, {
-            cache: "no-store",
-            signal: controller.signal
-        });
-
-        if (!svar.ok) {
-            throw new Error("HTTP-feil: " + svar.status);
-        }
-
-        return await svar.json();
-
-    } finally {
-
-        clearTimeout(timeout);
-
-    }
+function periode(p) {
+    return klokke(p.time_start) +
+        "–" + klokke(p.time_end);
 }
 
 // Hent nettleie fra Elvia
@@ -210,39 +179,26 @@ async function hentNettleie() {
 
     try {
 
-        const data = await hentJSON(
-            "./nettleie.json?t=" + Date.now()
+        const svar = await fetch(
+            "./nettleie.json?t=" + Date.now(),
+            { cache: "no-cache" }
         );
 
-        if (
-            !data ||
-            !Array.isArray(data.hours) ||
-            data.hours.length === 0
-        ) {
-            throw new Error("Ingen nettleiedata");
+        if (!svar.ok) {
+            throw new Error("Nettleie utilgjengelig");
         }
 
-        const gyldig = data.hours.every(p =>
-            Number.isFinite(p.price) &&
-            p.price >= 0 &&
-            Number.isFinite(Date.parse(p.start)) &&
-            Number.isFinite(Date.parse(p.end)) &&
-            Date.parse(p.end) > Date.parse(p.start)
-        );
+        const data = await svar.json();
 
-        if (!gyldig) {
-            throw new Error("Ugyldige nettleiedata");
+        if (Array.isArray(data.hours)) {
+            nettleiedata = data.hours;
         }
-
-        nettleiedata = data.hours;
 
     } catch (feil) {
 
-        console.warn("Kunne ikke hente nye nettleiedata", feil);
+        console.error(feil);
 
     }
-
-    // Bruk bare priser som dekker gjeldende tidspunkt
 
     const tidspunkt = Date.now();
 
@@ -251,191 +207,124 @@ async function hentNettleie() {
         tidspunkt < Date.parse(p.end)
     );
 
-    if (!aktuell) {
-        return null;
+    if (
+        aktuell &&
+        typeof aktuell.price === "number" &&
+        isFinite(aktuell.price) &&
+        aktuell.price >= 0
+    ) {
+        return aktuell.price;
     }
 
-    // Elvia leverer priser inkludert mva.
-    // og offentlige avgifter.
-
-    return aktuell.price;
-}
-
-// Hent spotpriser
-
-async function hentSpotpriser(naa) {
-
-    const dato = norskDato(naa);
-    const [aar, maaned, dag] = dato.split("-");
-
-    const url =
-        "https://www.hvakosterstrommen.no/api/v1/prices/" +
-        aar + "/" + maaned + "-" + dag +
-        "_" + PRISOMRAADE + ".json";
-
-    const data = await hentJSON(url);
-
-    if (!Array.isArray(data) || data.length === 0) {
-        throw new Error("Ingen spotprisdata");
-    }
-
-    const gyldig = data.every(p =>
-        Number.isFinite(p.NOK_per_kWh) &&
-        Number.isFinite(Date.parse(p.time_start)) &&
-        Number.isFinite(Date.parse(p.time_end)) &&
-        Date.parse(p.time_end) > Date.parse(p.time_start)
-    );
-
-    if (!gyldig) {
-        throw new Error("Ugyldige spotprisdata");
-    }
-
-    return data;
-}
-
-// Visning av prisperiode
-
-function periode(p) {
-    return klokke(p.time_start) +
-        "–" + klokke(p.time_end);
+    return null;
 }
 
 // Hent og oppdater strømpriser
 
 async function oppdater() {
 
-    if (oppdaterer) {
-        return;
-    }
+    const naa = new Date();
+    const nettleie = await hentNettleie();
 
-    oppdaterer = true;
+    document.getElementById("nettleie").textContent =
+        nettleie !== null ? kroner(nettleie) : "–";
 
     try {
 
-        const naa = new Date();
+        const dato = norskDato(naa);
+        const [aar, maaned, dag] = dato.split("-");
 
-        // Hent spotpris og nettleie parallelt
+        const url =
+            "https://www.hvakosterstrommen.no/api/v1/prices/" +
+            aar + "/" + maaned + "-" + dag +
+            "_" + PRISOMRAADE + ".json";
 
-        const resultater = await Promise.allSettled([
-            hentSpotpriser(naa),
-            hentNettleie()
-        ]);
+        const svar = await fetch(url, {
+            cache: "no-cache"
+        });
 
-        const spotResultat = resultater[0];
-        const nettResultat = resultater[1];
-
-        const nettleie =
-            nettResultat.status === "fulfilled"
-            ? nettResultat.value
-            : null;
-
-        document.getElementById("nettleie").textContent =
-            nettleie !== null ? kroner(nettleie) : "–";
-
-        let spotpris = null;
-
-        try {
-
-            if (spotResultat.status !== "fulfilled") {
-                throw new Error("Spotpris utilgjengelig");
-            }
-
-            const data = spotResultat.value;
-            const tidspunkt = Date.now();
-
-            const aktuell = data.find(p =>
-                tidspunkt >= Date.parse(p.time_start) &&
-                tidspunkt < Date.parse(p.time_end)
-            );
-
-            if (!aktuell) {
-                throw new Error("Gjeldende spotpris mangler");
-            }
-
-            spotpris = aktuell.NOK_per_kWh * MVA;
-
-            // Tidsvektet gjennomsnitt
-
-            let sum = 0;
-            let varighet = 0;
-
-            data.forEach(p => {
-
-                const tid =
-                    Date.parse(p.time_end) -
-                    Date.parse(p.time_start);
-
-                sum += p.NOK_per_kWh * tid;
-                varighet += tid;
-
-            });
-
-            const snitt = (sum / varighet) * MVA;
-
-            const billigst = data.reduce((a, b) =>
-                a.NOK_per_kWh <= b.NOK_per_kWh ? a : b
-            );
-
-            const dyrest = data.reduce((a, b) =>
-                a.NOK_per_kWh >= b.NOK_per_kWh ? a : b
-            );
-
-            document.getElementById("statistikk").textContent =
-                "Dagens snitt: " + kroner(snitt) +
-                "  •  Billigst kl. " + periode(billigst) +
-                ": " + kroner(billigst.NOK_per_kWh * MVA) +
-                "  •  Dyrest kl. " + periode(dyrest) +
-                ": " + kroner(dyrest.NOK_per_kWh * MVA);
-
-        } catch (feil) {
-
-            document.getElementById("statistikk").textContent =
-                "Strømpriser midlertidig utilgjengelige.";
-
-            console.error(feil);
-
+        if (!svar.ok) {
+            throw new Error("API-feil");
         }
 
+        const data = await svar.json();
+
+        if (!Array.isArray(data) || data.length === 0) {
+            throw new Error("Ingen prisdata");
+        }
+
+        const tidspunkt = Date.now();
+
+        const aktuell = data.find(p =>
+            tidspunkt >= Date.parse(p.time_start) &&
+            tidspunkt < Date.parse(p.time_end)
+        );
+
+        if (!aktuell) {
+            throw new Error("Gjeldende pris mangler");
+        }
+
+        const spotpris = aktuell.NOK_per_kWh * MVA;
+
+        let sum = 0;
+        let varighet = 0;
+
+        data.forEach(p => {
+
+            const tid =
+                Date.parse(p.time_end) -
+                Date.parse(p.time_start);
+
+            sum += p.NOK_per_kWh * tid;
+            varighet += tid;
+
+        });
+
+        const snitt = (sum / varighet) * MVA;
+
+        const billigst = data.reduce((a, b) =>
+            a.NOK_per_kWh <= b.NOK_per_kWh ? a : b
+        );
+
+        const dyrest = data.reduce((a, b) =>
+            a.NOK_per_kWh >= b.NOK_per_kWh ? a : b
+        );
+
         document.getElementById("spotpris").textContent =
-            spotpris !== null ? kroner(spotpris) : "–";
+            kroner(spotpris);
 
         document.getElementById("totalpris").textContent =
-            spotpris !== null && nettleie !== null
+            nettleie !== null
             ? kroner(spotpris + nettleie)
             : "–";
 
-        // Status og feilmeldinger
+        document.getElementById("statistikk").textContent =
+            "Dagens snitt: " + kroner(snitt) +
+            "  •  Billigst kl. " + periode(billigst) +
+            ": " + kroner(billigst.NOK_per_kWh * MVA) +
+            "  •  Dyrest kl. " + periode(dyrest) +
+            ": " + kroner(dyrest.NOK_per_kWh * MVA);
 
-        if (spotpris === null && nettleie === null) {
+        document.getElementById("status").textContent =
+            nettleie !== null
+            ? "Sist oppdatert kl. " + klokke(new Date())
+            : "Nettleie midlertidig utilgjengelig.";
 
-            document.getElementById("status").textContent =
-                "Prisdata utilgjengelige. Forsøker på nytt.";
+    } catch (feil) {
 
-        } else if (nettleie === null) {
+        document.getElementById("spotpris").textContent = "–";
+        document.getElementById("totalpris").textContent = "–";
 
-            document.getElementById("status").textContent =
-                "Nettleie midlertidig utilgjengelig.";
+        document.getElementById("statistikk").textContent =
+            "Strømpriser midlertidig utilgjengelige.";
 
-        } else if (spotpris === null) {
+        document.getElementById("status").textContent =
+            "Forsøker automatisk på nytt.";
 
-            document.getElementById("status").textContent =
-                "Spotpris midlertidig utilgjengelig.";
-
-        } else {
-
-            document.getElementById("status").textContent =
-                "Sist oppdatert kl. " + klokke(new Date());
-
-        }
-
-    } finally {
-
-        oppdaterer = false;
+        console.error(feil);
 
     }
 }
-
-// Oppdater ved oppstart og hvert minutt
 
 oppdater();
 setInterval(oppdater, 60000);
