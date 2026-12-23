@@ -1,17 +1,35 @@
-name: Elvia - API-test
+
+name: Elvia - Automatisk nettleie
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 5,17 * * *'
+  push:
+    branches: [main]
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   test-elvia:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      - name: Hent nettsiden fra GitHub
+        uses: actions/checkout@v4
+
       - name: Hent nettleie fra Elvia
         env:
           ELVIA_API_KEY: ${{ secrets.ELVIA_API_KEY }}
@@ -21,7 +39,7 @@ jobs:
               --retry 3 --max-time 30 \
               -H "Ocp-Apim-Subscription-Key: $ELVIA_API_KEY" \
               "https://elvia.azure-api.net/gridtariff/980489698/digin/api/1.0/tariffquery?TariffKey=standard&Range=$range" \
-              -o "$range.json"
+              -o "$range.json" || exit 1
           done
 
       - name: Behandle og validere nettleiedata
@@ -77,6 +95,9 @@ jobs:
                   if type(price) not in (int, float) or not math.isfinite(price):
                       raise ValueError("Ugyldig pris")
 
+                  if price < 0:
+                      raise ValueError("Negativ nettleiepris")
+
                   result.append({
                       "start": hour["startTime"],
                       "end": hour["expiredAt"],
@@ -101,8 +122,29 @@ jobs:
           print("nettleie.json opprettet")
 
           print("\nPriser mottatt fra Elvia:")
+
           for hour in result:
-              local = datetime.fromisoformat(hour["start"]).astimezone(oslo)
+              local = datetime.fromisoformat(
+                  hour["start"]
+              ).astimezone(oslo)
+
               print(f"{local:%d.%m.%Y %H:%M} - {hour['price']:.6f}")
 
           PY
+
+      - name: Klargjør GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Klargjør filer for publisering
+        run: |
+          mkdir -p _site
+          cp index.html nettleie.json _site/
+
+      - name: Last opp nettsiden
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Publiser nettsiden
+        id: deployment
+        uses: actions/deploy-pages@v4
