@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
-<title>Verkstoppen – Strømpris v1.4</title>
+<title>Verkstoppen – Strømpris v1.5</title>
 
 <style>
     * {
@@ -130,24 +130,29 @@
 
 </div>
 
-
 <script>
 
 // ==========================================
-// VERKSTOPPEN – STRØMPRIS V1.4
+// VERKSTOPPEN – STRØMPRIS V1.5
 // Stabil drift og Otrum-kompatibilitet
+// Permanent lokal mellomlagring
 // ==========================================
 
 const PRISOMRAADE = "NO1";
 const MVA = 1.25;
 const TIDSSONE = "Europe/Oslo";
 
+const CACHE_SPOT = "verkstoppen_spot_NO1_v15";
+const CACHE_NETT = "verkstoppen_nettleie_v15";
+
 let nettleiedata = [];
 let spotdata = [];
 let spotdato = "";
 let oppdaterer = false;
 
-// Formatering av priser
+// ==========================================
+// FORMATERING
+// ==========================================
 
 function kroner(verdi) {
     return verdi.toLocaleString("nb-NO", {
@@ -178,35 +183,160 @@ function periode(p) {
         "–" + klokke(p.time_end);
 }
 
-// Hent JSON med tidsavbrudd.
-// Unngår AbortController av hensyn til Otrum.
+// ==========================================
+// VALIDERING AV PRISDATA
+// ==========================================
+
+function gyldigSpot(data) {
+
+    return Array.isArray(data) &&
+        data.length > 0 &&
+        data.every(p =>
+            p &&
+            typeof p.NOK_per_kWh === "number" &&
+            isFinite(p.NOK_per_kWh) &&
+            Date.parse(p.time_end) >
+            Date.parse(p.time_start)
+        );
+}
+
+function gyldigNett(data) {
+
+    return Array.isArray(data) &&
+        data.length > 0 &&
+        data.every(p =>
+            p &&
+            typeof p.price === "number" &&
+            isFinite(p.price) &&
+            p.price >= 0 &&
+            Date.parse(p.end) >
+            Date.parse(p.start)
+        );
+}
+
+// ==========================================
+// PERMANENT LOKAL MELLOMLAGRING
+// ==========================================
+
+function lagreLokalt(nokkel, data) {
+
+    try {
+
+        localStorage.setItem(
+            nokkel,
+            JSON.stringify(data)
+        );
+
+    } catch (feil) {
+
+        console.warn(
+            "Lokal lagring ikke tilgjengelig",
+            feil
+        );
+
+    }
+}
+
+function lesLokalt(nokkel) {
+
+    try {
+
+        const data = localStorage.getItem(nokkel);
+
+        return data ? JSON.parse(data) : null;
+
+    } catch (feil) {
+
+        console.warn(
+            "Kunne ikke lese lokal lagring",
+            feil
+        );
+
+        return null;
+
+    }
+}
+
+function lastMellomlager() {
+
+    const naa = new Date();
+    const tidspunkt = naa.getTime();
+    const dato = norskDato(naa);
+
+    const lagretSpot = lesLokalt(CACHE_SPOT);
+    const lagretNett = lesLokalt(CACHE_NETT);
+
+    if (
+        lagretSpot &&
+        lagretSpot.dato === dato &&
+        gyldigSpot(lagretSpot.data)
+    ) {
+
+        spotdata = lagretSpot.data;
+        spotdato = lagretSpot.dato;
+
+    }
+
+    if (
+        lagretNett &&
+        gyldigNett(lagretNett.data)
+    ) {
+
+        nettleiedata = lagretNett.data.filter(p =>
+            Date.parse(p.end) > tidspunkt
+        );
+
+    }
+}
+
+// ==========================================
+// HENT JSON MED TIDSAVBRUDD
+// ==========================================
 
 function hentJSON(url) {
+
     return new Promise(function(resolve, reject) {
 
         const timeout = setTimeout(function() {
+
             reject(new Error("Tidsavbrudd"));
+
         }, 15000);
 
         fetch(url, { cache: "no-cache" })
+
             .then(function(svar) {
+
                 if (!svar.ok) {
-                    throw new Error("HTTP " + svar.status);
+                    throw new Error(
+                        "HTTP " + svar.status
+                    );
                 }
+
                 return svar.json();
+
             })
+
             .then(function(data) {
+
                 clearTimeout(timeout);
                 resolve(data);
+
             })
+
             .catch(function(feil) {
+
                 clearTimeout(timeout);
                 reject(feil);
+
             });
+
     });
 }
 
-// Hent nettleie fra Elvia
+// ==========================================
+// HENT NETTLEIE FRA ELVIA
+// ==========================================
 
 async function hentNettleie() {
 
@@ -216,35 +346,53 @@ async function hentNettleie() {
             "./nettleie.json?t=" + Date.now()
         );
 
-        if (
-            Array.isArray(data.hours) &&
-            data.hours.length > 0 &&
-            data.hours.every(p =>
-                typeof p.price === "number" &&
-                isFinite(p.price) &&
-                p.price >= 0 &&
-                Date.parse(p.end) > Date.parse(p.start)
-            )
-        ) {
-            nettleiedata = data.hours;
+        if (!data || !gyldigNett(data.hours)) {
+
+            throw new Error(
+                "Ugyldige nettleiedata"
+            );
+
         }
+
+        const tidspunkt = Date.now();
+
+        const dekkerNaa = data.hours.some(p =>
+            tidspunkt >= Date.parse(p.start) &&
+            tidspunkt < Date.parse(p.end)
+        );
+
+        if (!dekkerNaa) {
+
+            throw new Error(
+                "Nettleiedata dekker ikke nå"
+            );
+
+        }
+
+        nettleiedata = data.hours;
+
+        lagreLokalt(CACHE_NETT, {
+            lagret: new Date().toISOString(),
+            data: nettleiedata
+        });
 
     } catch (feil) {
 
-        console.warn("Beholder tidligere nettleiedata", feil);
+        console.warn(
+            "Beholder tidligere nettleiedata",
+            feil
+        );
 
     }
 }
 
-// Hent dagens spotpriser
+// ==========================================
+// HENT DAGENS SPOTPRISER
+// ==========================================
 
 async function hentSpotpriser() {
 
     const dato = norskDato(new Date());
-
-    // Bruk allerede innhentede priser dersom
-    // de dekker gjeldende tidspunkt.
-
     const tidspunkt = Date.now();
 
     if (
@@ -254,7 +402,9 @@ async function hentSpotpriser() {
             tidspunkt < Date.parse(p.time_end)
         )
     ) {
+
         return;
+
     }
 
     try {
@@ -268,30 +418,49 @@ async function hentSpotpriser() {
 
         const data = await hentJSON(url);
 
-        if (
-            !Array.isArray(data) ||
-            data.length === 0 ||
-            !data.every(p =>
-                typeof p.NOK_per_kWh === "number" &&
-                isFinite(p.NOK_per_kWh) &&
-                Date.parse(p.time_end) >
-                Date.parse(p.time_start)
-            )
-        ) {
-            throw new Error("Ugyldige spotprisdata");
+        if (!gyldigSpot(data)) {
+
+            throw new Error(
+                "Ugyldige spotprisdata"
+            );
+
+        }
+
+        const naa = Date.now();
+
+        if (!data.some(p =>
+            naa >= Date.parse(p.time_start) &&
+            naa < Date.parse(p.time_end)
+        )) {
+
+            throw new Error(
+                "Gjeldende spotpris mangler"
+            );
+
         }
 
         spotdata = data;
         spotdato = dato;
 
+        lagreLokalt(CACHE_SPOT, {
+            dato: spotdato,
+            lagret: new Date().toISOString(),
+            data: spotdata
+        });
+
     } catch (feil) {
 
-        console.warn("Beholder tidligere spotprisdata", feil);
+        console.warn(
+            "Beholder tidligere spotprisdata",
+            feil
+        );
 
     }
 }
 
-// Vis gjeldende priser
+// ==========================================
+// VIS GJELDENDE PRISER
+// ==========================================
 
 function visPriser() {
 
@@ -397,7 +566,9 @@ function visPriser() {
     }
 }
 
-// Automatisk oppdatering
+// ==========================================
+// AUTOMATISK OPPDATERING
+// ==========================================
 
 async function oppdater() {
 
@@ -408,6 +579,8 @@ async function oppdater() {
     oppdaterer = true;
 
     try {
+
+        visPriser();
 
         await Promise.all([
             hentNettleie(),
@@ -426,13 +599,27 @@ async function oppdater() {
     }
 }
 
-// Oppdater ved oppstart og hvert minutt
+// ==========================================
+// OPPSTART
+// ==========================================
+
+// Last tidligere lagrede priser.
+
+lastMellomlager();
+
+// Vis gyldige lagrede priser umiddelbart.
+
+visPriser();
+
+// Hent oppdaterte data.
 
 oppdater();
+
+// Oppdater hvert minutt.
+
 setInterval(oppdater, 60000);
 
 </script>
-
 
 </body>
 </html>
